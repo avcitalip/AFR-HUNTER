@@ -13,6 +13,44 @@ jobs:
       - name: Kaynak kodları indir
         uses: actions/checkout@v4
 
+      - name: Proje dizinini otomatik hazırla (ZIP veya alt klasör desteği)
+        id: prep
+        run: |
+          set -e
+          # 1. package.json doğrudan ana dizindeyse
+          if [ -f "package.json" ]; then
+            echo "workdir=." >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # 2. Alt klasörde çıkarılmışsa
+          FOUND=$(find . -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+          if [ -n "$FOUND" ]; then
+            DIR=$(dirname "$FOUND")
+            echo "Bulunan proje klasörü: $DIR"
+            echo "workdir=$DIR" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # 3. ZIP dosyası doğrudan yüklendiyse otomatik çıkar
+          ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "ZIP dosyası bulundu, çıkarılıyor: $ZIP_FILE"
+            mkdir -p _extracted
+            unzip -oq "$ZIP_FILE" -d _extracted
+            FOUND_IN_ZIP=$(find _extracted -maxdepth 3 -name "package.json" | head -n 1)
+            if [ -n "$FOUND_IN_ZIP" ]; then
+              DIR=$(dirname "$FOUND_IN_ZIP")
+              echo "ZIP içinden çıkan proje klasörü: $DIR"
+              echo "workdir=$DIR" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          echo "HATA: package.json veya proje ZIP dosyası bulunamadı! Repo içeriği:"
+          ls -la
+          exit 1
+
       - name: Node.js 22 kur
         uses: actions/setup-node@v4
         with:
@@ -25,22 +63,29 @@ jobs:
           java-version: '21'
 
       - name: Bağımlılıkları yükle
+        working-directory: ${{ steps.prep.outputs.workdir }}
         run: npm install --no-audit --no-fund
 
       - name: Capacitor Android projesini oluştur
+        working-directory: ${{ steps.prep.outputs.workdir }}
         run: |
           rm -rf android
           npx cap add android
           npx cap sync android
 
       - name: AFR HUNTER uygulama ikonlarını kopyala
+        working-directory: ${{ steps.prep.outputs.workdir }}
         run: |
-          cp -rf android-res/mipmap-* android/app/src/main/res/
+          if [ -d "android-res" ]; then
+            cp -rf android-res/mipmap-* android/app/src/main/res/
+          fi
 
       - name: AndroidManifest izinlerini ve siyah arka planı uygula
+        working-directory: ${{ steps.prep.outputs.workdir }}
         run: python3 android-patch/patch_manifest.py
 
       - name: Gradle ile APK derle
+        working-directory: ${{ steps.prep.outputs.workdir }}
         run: |
           cd android
           chmod +x gradlew
@@ -50,6 +95,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AFR-HUNTER-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.prep.outputs.workdir }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
