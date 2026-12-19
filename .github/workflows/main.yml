@@ -13,17 +13,15 @@ jobs:
       - name: Kaynak kodları indir
         uses: actions/checkout@v6
 
-      - name: Proje dizinini otomatik hazırla (ZIP veya alt klasör desteği)
+      - name: Proje dizinini otomatik hazırla (En yeni tarih-saatli ZIP öncelikli)
         id: prep
         run: |
           set -e
-          # 1. package.json doğrudan ana dizindeyse
           if [ -f "package.json" ]; then
             echo "workdir=." >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          # 2. Alt klasörde çıkarılmışsa
           FOUND=$(find . -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
           if [ -n "$FOUND" ]; then
             DIR=$(dirname "$FOUND")
@@ -32,10 +30,16 @@ jobs:
             exit 0
           fi
 
-          # 3. ZIP dosyası doğrudan yüklendiyse otomatik çıkar
-          ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+          # Önce tarih-saatli ZIP (AFR Hunter 20*.zip), yoksa diğer AFR*.zip
+          ZIP_FILE=$(find . -maxdepth 2 -iname "AFR Hunter 20*.zip" | sort -V | tail -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            ZIP_FILE=$(find . -maxdepth 2 -iname "AFR*.zip" | sort -V | tail -n 1)
+          fi
+          if [ -z "$ZIP_FILE" ]; then
+            ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+          fi
           if [ -n "$ZIP_FILE" ]; then
-            echo "ZIP dosyası bulundu, çıkarılıyor: $ZIP_FILE"
+            echo "Seçilen ZIP dosyası: $ZIP_FILE"
             mkdir -p _extracted
             unzip -oq "$ZIP_FILE" -d _extracted
             FOUND_IN_ZIP=$(find _extracted -maxdepth 3 -name "package.json" | head -n 1)
@@ -80,9 +84,27 @@ jobs:
             cp -rf android-res/mipmap-* android/app/src/main/res/
           fi
 
-      - name: AndroidManifest izinlerini ve siyah arka planı uygula
+      - name: AndroidManifest izinlerini, kamera korumasını ve eklentiyi uygula
         working-directory: ${{ steps.prep.outputs.workdir }}
         run: python3 android-patch/patch_manifest.py
+
+      - name: Maven Central hız limiti (429) için Google yansımasını ekle
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat << 'GRADLE_INIT' > "$HOME/.gradle/init.d/maven-mirror.gradle"
+          allprojects {
+            repositories {
+              all { ArtifactRepository repo ->
+                if (repo instanceof MavenArtifactRepository) {
+                  def u = repo.url.toString()
+                  if (u.startsWith("https://repo.maven.apache.org/maven2")) {
+                    repo.setUrl("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+                }
+              }
+            }
+          }
+          GRADLE_INIT
 
       - name: Gradle ile APK derle
         working-directory: ${{ steps.prep.outputs.workdir }}
@@ -91,18 +113,20 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: APK dosyasını sürüm adıyla adlandır (AFR Hunter Vx.x.x.apk)
+      - name: APK dosyasını tarih ve saatle adlandır (AFR Hunter YYYY-MM-DD_HH-MM.apk)
         id: apk_meta
         working-directory: ${{ steps.prep.outputs.workdir }}
         run: |
           set -e
-          RAW_VER=$(node -p "require('./package.json').version || '1.0.0'")
-          if [ -z "$RAW_VER" ]; then RAW_VER="1.0.0"; fi
-          APK_NAME="AFR Hunter V${RAW_VER}.apk"
+          BUILD_TAG=$(node -p "require('./package.json').buildTag || ''")
+          if [ -z "$BUILD_TAG" ]; then
+            BUILD_TAG=$(TZ="Europe/Istanbul" date "+%Y-%m-%d_%H-%M")
+          fi
+          APK_NAME="AFR Hunter ${BUILD_TAG}.apk"
           mkdir -p dist-apk
           cp "android/app/build/outputs/apk/debug/app-debug.apk" "dist-apk/${APK_NAME}"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
-          echo "artifact_name=AFR Hunter V${RAW_VER}" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=AFR Hunter ${BUILD_TAG}" >> "$GITHUB_OUTPUT"
           echo "Oluşturulan APK: dist-apk/${APK_NAME}"
 
       - name: APK dosyasını GitHub Artifact olarak yükle
