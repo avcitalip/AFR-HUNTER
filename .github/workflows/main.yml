@@ -11,7 +11,7 @@ jobs:
 
     steps:
       - name: Kaynak kodları indir
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Proje dizinini otomatik hazırla (ZIP veya alt klasör desteği)
         id: prep
@@ -51,13 +51,13 @@ jobs:
           ls -la
           exit 1
 
-      - name: Node.js 22 kur
-        uses: actions/setup-node@v4
+      - name: Node.js 24 kur
+        uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Java 21 (Temurin) kur
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -91,10 +91,24 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
+      - name: APK dosyasını sürüm adıyla adlandır (AFR Hunter Vx.x.x.apk)
+        id: apk_meta
+        working-directory: ${{ steps.prep.outputs.workdir }}
+        run: |
+          set -e
+          RAW_VER=$(node -p "require('./package.json').version || '1.0.0'")
+          if [ -z "$RAW_VER" ]; then RAW_VER="1.0.0"; fi
+          APK_NAME="AFR Hunter V${RAW_VER}.apk"
+          mkdir -p dist-apk
+          cp "android/app/build/outputs/apk/debug/app-debug.apk" "dist-apk/${APK_NAME}"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=AFR Hunter V${RAW_VER}" >> "$GITHUB_OUTPUT"
+          echo "Oluşturulan APK: dist-apk/${APK_NAME}"
+
       - name: APK dosyasını GitHub Artifact olarak yükle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: AFR-HUNTER-APK
-          path: ${{ steps.prep.outputs.workdir }}/android/app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ steps.apk_meta.outputs.artifact_name }}
+          path: ${{ steps.prep.outputs.workdir }}/dist-apk/${{ steps.apk_meta.outputs.apk_name }}
           if-no-files-found: error
           retention-days: 30
