@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build AFR HUNTER APK
 
 on:
   push:
@@ -58,13 +58,13 @@ jobs:
       - name: Node.js 24 kur
         uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: '24'
 
       - name: Java 21 (Temurin) kur
         uses: actions/setup-java@v6
         with:
-          distribution: temurin
-          java-version: 21
+          distribution: 'temurin'
+          java-version: '21'
 
       - name: Bağımlılıkları yükle
         working-directory: ${{ steps.prep.outputs.workdir }}
@@ -88,11 +88,11 @@ jobs:
         working-directory: ${{ steps.prep.outputs.workdir }}
         run: python3 android-patch/patch_manifest.py
 
-      - name: Maven Central hız limiti (429) için Google yansımasını ekle
+      - name: Maven Central hız limiti (429) için tüm kapsamlara Google yansımasını ekle
         run: |
           mkdir -p "$HOME/.gradle/init.d"
           cat << 'GRADLE_INIT' > "$HOME/.gradle/init.d/maven-mirror.gradle"
-          def redirectMavenCentral = { ArtifactRepository repo ->
+          def redirectRepo = { ArtifactRepository repo ->
             if (repo instanceof MavenArtifactRepository) {
               def u = repo.url.toString()
               if (u.startsWith("https://repo.maven.apache.org/maven2") || u.startsWith("https://repo1.maven.org/maven2")) {
@@ -100,15 +100,15 @@ jobs:
               }
             }
           }
-
-          gradle.allprojects { proj ->
-            proj.buildscript.repositories.all(redirectMavenCentral)
-            proj.repositories.all(redirectMavenCentral)
+          settingsEvaluated { settings ->
+            settings.pluginManagement.repositories.all(redirectRepo)
+            settings.dependencyResolutionManagement.repositories.all(redirectRepo)
           }
-
-          gradle.settingsEvaluated { settings ->
-            settings.pluginManagement.repositories.all(redirectMavenCentral)
-            settings.dependencyResolutionManagement.repositories.all(redirectMavenCentral)
+          allprojects {
+            buildscript {
+              repositories.all(redirectRepo)
+            }
+            repositories.all(redirectRepo)
           }
           GRADLE_INIT
 
@@ -119,8 +119,26 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Derlenen APK dosyasını yükle
-        uses: actions/upload-artifact@v4
+      - name: APK dosyasını tarih ve saatle adlandır (AFR Hunter YYYY-MM-DD_HH-MM.apk)
+        id: apk_meta
+        working-directory: ${{ steps.prep.outputs.workdir }}
+        run: |
+          set -e
+          BUILD_TAG=$(node -p "require('./package.json').buildTag || ''")
+          if [ -z "$BUILD_TAG" ]; then
+            BUILD_TAG=$(TZ="Europe/Istanbul" date "+%Y-%m-%d_%H-%M")
+          fi
+          APK_NAME="AFR Hunter ${BUILD_TAG}.apk"
+          mkdir -p dist-apk
+          cp "android/app/build/outputs/apk/debug/app-debug.apk" "dist-apk/${APK_NAME}"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=AFR Hunter ${BUILD_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Oluşturulan APK: dist-apk/${APK_NAME}"
+
+      - name: APK dosyasını GitHub Artifact olarak yükle
+        uses: actions/upload-artifact@v7
         with:
-          name: AFR-HUNTER-debug-apk
-          path: ${{ steps.prep.outputs.workdir }}/android/app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ steps.apk_meta.outputs.artifact_name }}
+          path: ${{ steps.prep.outputs.workdir }}/dist-apk/${{ steps.apk_meta.outputs.apk_name }}
+          if-no-files-found: error
+          retention-days: 30
